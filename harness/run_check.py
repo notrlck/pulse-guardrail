@@ -9,6 +9,12 @@ The harness demonstrates explicit PASS / HOLD / FAIL regression gates:
 * FAIL  - any metric is at or above its FAIL threshold, or the number of
           HOLD metrics exceeds max_holds.
 
+Output formats:
+
+* default    - human-readable ASCII tables
+* --json     - machine-readable JSON report
+* --markdown - Markdown report suitable for logs, comments, or docs
+
 Exit codes for a single scenario come from ``gate_rules.exit_codes`` in the
 threshold file (defaults: PASS=0, FAIL=1, HOLD=2). The default ``all``
 scenario is a demonstration that prints every verdict and exits 0 so the
@@ -237,6 +243,144 @@ def gate_exit_code(config: dict[str, Any], verdict: str) -> int:
     return FALLBACK_EXIT_CODES[verdict]
 
 
+def build_report(
+    config: dict[str, Any],
+    evaluated: list[tuple[str, list[dict[str, Any]], str, str]],
+    scenario_arg: str,
+) -> dict[str, Any]:
+    """Build the structured report shared by JSON and Markdown output."""
+    rules = config["gate_rules"]
+    configured_codes = rules.get("exit_codes", {})
+    exit_codes = dict(FALLBACK_EXIT_CODES)
+    if isinstance(configured_codes, dict):
+        for key in exit_codes:
+            if key in configured_codes:
+                try:
+                    exit_codes[key] = int(configured_codes[key])
+                except (TypeError, ValueError):
+                    pass
+
+    scenarios = []
+    for name, rows, verdict, reason in evaluated:
+        scenarios.append(
+            {
+                "scenario": name,
+                "description": SCENARIO_DESCRIPTIONS[name],
+                "verdict": verdict,
+                "reason": reason,
+                "exit_code": gate_exit_code(config, verdict),
+                "metrics": [
+                    {
+                        "id": row["id"],
+                        "label": row["label"],
+                        "unit": row["unit"],
+                        "direction": row["direction"],
+                        "baseline": row["baseline"],
+                        "actual": row["actual"],
+                        "change_pct": round(row["change_pct"], 2),
+                        "regression_pct": round(row["regression_pct"], 2),
+                        "hold_pct": row["hold_pct"],
+                        "fail_pct": row["fail_pct"],
+                        "verdict": row["verdict"],
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
+    report: dict[str, Any] = {
+        "suite": config.get("suite", "unnamed"),
+        "mode": scenario_arg,
+        "gate_rules": {
+            "max_failures": int(rules.get("max_failures", 0)),
+            "max_holds": int(rules.get("max_holds", 1)),
+            "exit_codes": exit_codes,
+        },
+        "scenarios": scenarios,
+    }
+    if scenario_arg == "all":
+        report["summary"] = [
+            {
+                "scenario": scenario["scenario"],
+                "verdict": scenario["verdict"],
+                "exit_code": scenario["exit_code"],
+            }
+            for scenario in scenarios
+        ]
+    return report
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    """Render a structured report as Markdown."""
+    rules = report["gate_rules"]
+    lines = [
+        "# pulse-guardrail report",
+        "",
+        f"- **Suite:** `{report['suite']}`",
+        f"- **Mode:** `{report['mode']}`",
+        f"- **Gate rules:** `max_failures={rules['max_failures']}`, "
+        f"`max_holds={rules['max_holds']}`",
+    ]
+
+    for scenario in report["scenarios"]:
+        lines.extend(
+            [
+                "",
+                f"## Scenario: `{scenario['scenario']}` - {scenario['description']}",
+                "",
+                "| Metric | Baseline | Actual | Change | Hold (worse) | Fail (worse) | Verdict |",
+                "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
+            ]
+        )
+        for metric in scenario["metrics"]:
+            lines.append(
+                f"| {metric['label']} ({metric['unit']}) "
+                f"| {metric['baseline']:.2f} "
+                f"| {metric['actual']:.2f} "
+                f"| {metric['change_pct']:+.2f}% "
+                f"| >= +{metric['hold_pct']:g}% "
+                f"| >= +{metric['fail_pct']:g}% "
+                f"| {metric['verdict']} |"
+            )
+        lines.extend(
+            [
+                "",
+                f"**Gate verdict:** `{scenario['verdict']}` ({scenario['reason']})",
+            ]
+        )
+
+    if "summary" in report:
+        lines.extend(
+            [
+                "",
+                "## Demo summary",
+                "",
+                "| Scenario | Verdict | Gate exit code |",
+                "| --- | --- | ---: |",
+            ]
+        )
+        for item in report["summary"]:
+            lines.append(
+                f"| {item['scenario']} | {item['verdict']} | {item['exit_code']} |"
+            )
+        lines.extend(
+            [
+                "",
+                "Demo mode completed with exit 0; choose --scenario pass|hold|fail "
+                "to propagate that scenario's gate exit code.",
+            ]
+        )
+    else:
+        scenario = report["scenarios"][0]
+        lines.extend(
+            [
+                "",
+                f"Exit status: {scenario['exit_code']} ({scenario['verdict']})",
+            ]
+        )
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run synthetic sample metrics through PASS/HOLD/FAIL gates."
@@ -253,6 +397,17 @@ def main(argv: list[str] | None = None) -> int:
         default="all",
         help="Synthetic scenario to evaluate; 'all' is a demo and exits 0",
     )
+    output_group = parser.add_mutually_exclusive_group()
+    output_group.add_argument(
+        "--json",
+        action="store_true",
+        help="Print a machine-readable JSON report instead of ASCII tables",
+    )
+    output_group.add_argument(
+        "--markdown",
+        action="store_true",
+        help="Print a Markdown report instead of ASCII tables",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -261,11 +416,24 @@ def main(argv: list[str] | None = None) -> int:
             ["pass", "hold", "fail"] if args.scenario == "all" else [args.scenario]
         )
 
-        results: list[tuple[str, str]] = []
+        evaluated: list[tuple[str, list[dict[str, Any]], str, str]] = []
         for name in scenario_names:
             rows, verdict, reason = evaluate_scenario(
                 config, SAMPLE_SCENARIOS[name]
             )
+            evaluated.append((name, rows, verdict, reason))
+
+        report = build_report(config, evaluated, args.scenario)
+
+        if args.json:
+            print(json.dumps(report, indent=2))
+            return 0 if args.scenario == "all" else report["scenarios"][0]["exit_code"]
+
+        if args.markdown:
+            print(render_markdown(report))
+            return 0 if args.scenario == "all" else report["scenarios"][0]["exit_code"]
+
+        for name, rows, verdict, reason in evaluated:
             table_rows = [
                 [
                     f"{row['label']} ({row['unit']})",
@@ -297,13 +465,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             print(f"Gate verdict: {verdict} ({reason})")
-            results.append((name, verdict))
 
         print()
         if args.scenario == "all":
             summary_rows = [
                 [name, verdict, str(gate_exit_code(config, verdict))]
-                for name, verdict in results
+                for name, _, verdict, _ in evaluated
             ]
             print("Demo summary:")
             print(format_table(["Scenario", "Verdict", "Gate exit code"], summary_rows))
@@ -313,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
 
-        verdict = results[0][1]
+        verdict = evaluated[0][2]
         code = gate_exit_code(config, verdict)
         print(f"Exit status: {code} ({verdict})")
         return code

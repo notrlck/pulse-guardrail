@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Default ASCII report
+        run: python harness/run_check.py
+
+      - name: JSON output smoke check
+        run: |
+          python harness/run_check.py --json > report.json
+          python -m json.tool report.json > /dev/null
+
+      - name: Markdown output smoke check
+        run: |
+          python harness/run_check.py --markdown > report.md
+          grep -q "Gate verdict" report.md
+
+      - name: Gate exit code checks
+        run: |
+          python harness/run_check.py --scenario pass
+          python harness/run_check.py --scenario hold || test $? -eq 2
+          python harness/run_check.py --scenario fail || test $? -eq 1

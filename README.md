@@ -1,3 +1,5 @@
+[![CI](https://github.com/notrlck/pulse-guardrail/actions/workflows/ci.yml/badge.svg)](https://github.com/notrlck/pulse-guardrail/actions/workflows/ci.yml)
+
 # pulse-guardrail
 
 Automated performance benchmarking with explicit `PASS` / `HOLD` / `FAIL` regression gates. Instead of comparing two runs by eye or treating every fluctuation as a build break, `pulse-guardrail` evaluates measured metrics against shared baselines and thresholds, separating harmless noise from regressions that must block a change.
@@ -38,9 +40,36 @@ Optional arguments:
 
 ```bash
 python3 harness/run_check.py --config path/to/thresholds.json --scenario hold
+python3 harness/run_check.py --scenario hold --json
+python3 harness/run_check.py --markdown
 ```
 
 Configuration errors (missing file, invalid JSON, invalid metric definitions) print a message to stderr and exit `3`.
+
+## Output Formats
+
+The default output remains the human-readable ASCII table. Two optional flags provide machine-readable or documentation-friendly output; all flags preserve the same verdicts and exit codes (`0` = `PASS`, `2` = `HOLD`, `1` = `FAIL`, with the default `all` demo exiting `0`).
+
+### `--json`
+
+Prints a structured JSON report containing the suite name, mode, gate rules, per-scenario metrics, and the demo summary when `--scenario all` is used:
+
+```bash
+python3 harness/run_check.py --json
+python3 harness/run_check.py --scenario pass --json   # exit 0
+python3 harness/run_check.py --scenario hold --json   # exit 2
+```
+
+### `--markdown`
+
+Prints a Markdown report with one table per scenario plus the demo summary, suitable for CI logs, pull request comments, or docs:
+
+```bash
+python3 harness/run_check.py --markdown
+python3 harness/run_check.py --scenario fail --markdown   # exit 1
+```
+
+`--json` and `--markdown` are mutually exclusive; omit both for the default ASCII table.
 
 ## Threshold Configuration
 
@@ -98,7 +127,7 @@ For a worked example with actual tables, see [`docs/sample-report.md`](docs/samp
 
 ## CI Usage
 
-A typical CI step treats `PASS` as green, `FAIL` as red, and `HOLD` as a warning that requires review:
+The included [GitHub Actions workflow](.github/workflows/ci.yml) runs on every push and pull request, exercising the default ASCII report, `--json` and `--markdown` smoke checks, and the gate exit codes. A typical CI step treats `PASS` as green, `FAIL` as red, and `HOLD` as a warning that requires review:
 
 ```yaml
 - name: Regression gate
@@ -112,6 +141,9 @@ In a real pipeline, replace the synthetic sample loader with measurements from y
 ```text
 pulse-guardrail/
 ├── README.md
+├── .github/
+│   └── workflows/
+│       └── ci.yml                # Push/PR smoke checks for all output formats + exit codes
 ├── gates/
 │   └── thresholds.example.json   # Latency/throughput/error/memory metrics + gate rules
 ├── harness/
