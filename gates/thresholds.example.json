@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "suite": "synthetic-web-api",
+  "description": "Example latency, throughput, reliability, and memory thresholds for the demo harness.",
+  "gate_rules": {
+    "max_failures": 0,
+    "max_holds": 1,
+    "exit_codes": {
+      "PASS": 0,
+      "FAIL": 1,
+      "HOLD": 2
+    }
+  },
+  "metrics": [
+    {
+      "id": "p50_latency_ms",
+      "label": "p50 latency",
+      "unit": "ms",
+      "direction": "lower_is_better",
+      "baseline": 120.0,
+      "hold_pct": 5.0,
+      "fail_pct": 10.0
+    },
+    {
+      "id": "p95_latency_ms",
+      "label": "p95 latency",
+      "unit": "ms",
+      "direction": "lower_is_better",
+      "baseline": 240.0,
+      "hold_pct": 5.0,
+      "fail_pct": 10.0
+    },
+    {
+      "id": "throughput_rps",
+      "label": "throughput",
+      "unit": "req/s",
+      "direction": "higher_is_better",
+      "baseline": 850.0,
+      "hold_pct": 5.0,
+      "fail_pct": 10.0
+    },
+    {
+      "id": "error_rate_pct",
+      "label": "error rate",
+      "unit": "%",
+      "direction": "lower_is_better",
+      "baseline": 0.5,
+      "hold_pct": 10.0,
+      "fail_pct": 25.0
+    },
+    {
+      "id": "memory_rss_mb",
+      "label": "peak memory (RSS)",
+      "unit": "MB",
+      "direction": "lower_is_better",
+      "baseline": 512.0,
+      "hold_pct": 6.0,
+      "fail_pct": 15.0
+    }
+  ]
+}
